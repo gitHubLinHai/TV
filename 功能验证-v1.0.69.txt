@@ -1,0 +1,41 @@
+搜看 v1.0.69（169）— Yandex 结果页点链接不跳转 / 无法翻页修复（壳 35）
+日期：2026-12-16
+工程：E:\myUnity\TV
+
+用户反馈（v1.0.68）：收了只有一页，没法切下一页；搜索出来的链接不能再点击进入。
+
+排查结论（在 MuMu 12 模拟器 Android 12L + adb + WebView DevTools 上复现与验证）
+1. 异步 window.open 被拦：浏览页原来 onCreateWindow 只放行"有用户手势"的新窗口；实测站点脚本在点击后 1.5 秒再 window.open，手势标志已是 false → 直接拦掉，点结果无任何反应。日志：newWindow gesture=false recentTouch=true。
+2. 页面脚本拦截点击不跳转：Yandex 结果页的点击先经站点脚本处理（计数、反爬），部分机型 WebView 上脚本接手后不跳转；地址栏、日志均无导航记录。
+3. 长按菜单只有网址没有按钮：MIUI 系 ROM 的 AlertDialog 同时 setMessage + setItems 时列表不显示（uiautomator dump 只有标题和正文两项）。v1.0.68 的长按菜单正是这种写法。
+4. 地址栏在 /search/（带斜杠）与验证码页显示长网址而非关键词：yandexQuery 只匹配 "/search"。
+
+修复
+1. onCreateWindow：有手势，或 2.5 秒内有触摸 → 放行；纯弹窗广告（无触摸）仍拦截。setJavaScriptCanOpenWindowsAutomatically 改为 true，由该判断把关。
+2. 弹出窗口视图：启用 JS 与 DOM 存储，同时拦截 WebResourceRequest 与旧版回调，忽略 about:blank，支持 window.open('') 再写 location 的写法。
+3. Yandex 模式注入纯页内点击处理（ES5，无原生接口）：Yandex 结果页上点外部结果链接、/search、/clck 链接时 stopImmediatePropagation 后按 href 导航；站内其他链接（图片/视频等）不处理。每次 onPageFinished 注入；无痕模式同样注入（不涉及任何数据外泄）。
+4. ⋮ 菜单（Yandex 模式）新增"下一页 / 上一页"：直接构造 https://yandex.com/search/?text=关键词&p=N（p 为 0 基），第一页再往前提示"已是第一页"；在结果详情页也能直接翻到关键词的下一页。
+5. 长按菜单：标题显示网址 + "复制网址 / 打开"两项。
+6. 浏览页 UA 去掉 "; wv" 与 "Version/4.0"，按 Chrome 移动版访问，降低 Yandex 验证码概率。
+7. yandexQuery 兼容 /search/ 与 /search/*，地址栏在 Yandex 站内任何页（含验证码页）显示关键词。
+8. 网页层：搜索来源下拉选 Yandex 时走原生 openYandexSearch（壳 ≥35），旧壳回退 openUrl；提示文案补"翻页用右上 ⋮ → 下一页/上一页"。
+
+验证结果
+1. 本地测试页（http://127.0.0.1:8145/test.html，adb reverse）在应用内浏览页点击 7 种跳转：target=_blank、同步 window.open、点击后 80ms 异步 window.open、window.open('')+location、异步 location.href、_blank+noopener、同页翻页 → 全部跳转到目标页（logcat pageStart + 地址栏）。
+2. 注入脚本测试（test2.html）：假死结果链接（preventDefault 不跳转）→ 跳转 /target1；Yandex 站内图片链接 → 不处理（计数 1 次、无导航）；/search 翻页假死链接 → 跳转 https://yandex.com/search/?text=unity&p=1；点击后 1.5s 的 window.open → 放行跳转。
+3. 长按链接：弹出标题=网址，项"复制网址 / 打开"；点"打开"跳转到该网址。
+4. ⋮ 菜单：Yandex 模式显示 下一页 / 上一页 + 原 9 项；点"下一页"加载 https://yandex.com/search/?text=unity%20hotfix&p=1（本模拟器被 Yandex 要求 SmartCaptcha，属环境风控，真机页内勾选一次即可）。
+5. UA：Mozilla/5.0 (Linux; Android 12; 22041216C Build/V417IR) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/110.0.5481.154 Safari/537.36（无 wv）。
+6. 地址栏：搜索后进入验证码页仍显示 "unity hotfix"。
+7. 网页回归（preview_server 8138）：test_ui、test_yandex、test_search_flow、test_sources、test_history、test_privacy、test_bookmarks、test_search_memory、test_netdisk、test_duanju、test_vod、test_music、test_deals、test_features109、test_vod_custom、test_vod_4kvm、test_share_validation 全部 PASS。
+8. 构建：release\TV-v1.0.69.apk（versionCode 169 / 1.0.69，非 debuggable，v2/v3 签名校验通过，SHA-256 253018f9db835c8e62914e50a885c57db0a99d89d3250d124e41dbad08524fd8）；release\TV-v1.0.69.wgt（89317 字节，SHA-256 468ca9670372859b0e78654b9016ab7f3e6a8d8e5b0f6f79ddcf574ed3f15505）；APK 与 WGT 内 web/js/app.js 与工作区一致；tests/test_package.py 20 项通过。
+9. 诊断用 debuggable 构建仅安装在本机模拟器做验证，已卸载；发布 APK 不含 debuggable。
+
+安装与使用
+- 手机：首页"检查更新" → 发现新版 APK 1.0.69 → 下载并安装（本次修复主要在原生壳，必须装 APK；仅热更网页资源只能得到下拉 Yandex 走原生的新入口，旧壳仍按旧逻辑打开）。
+- 使用：Yandex 栏搜索 → 结果页点标题直接进入；翻页用右上 ⋮ → 下一页 / 上一页；长按结果标题 → 复制网址 / 打开。
+
+已知边界
+- yandex.com 的 SmartCaptcha 由 Yandex 风控决定（IP、设备指纹），模拟器/异常网络首次必现；页内完成一次后同会话一般不再出现，UA 调整已降低触发概率。
+- 注入脚本只接管 Yandex 结果页上的外部结果链接与 /search、/clck 链接，图片/视频等站内标签页保持站点原行为。
+- 2.5 秒内有触摸的 window.open 一律放行，极端情况下页内广告若在用户点击后 2.5 秒内弹出也会被打开（随即在主视图加载，可返回）。

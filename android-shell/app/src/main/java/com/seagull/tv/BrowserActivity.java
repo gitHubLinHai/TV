@@ -25,6 +25,10 @@ public class BrowserActivity extends Activity {
     /** 由 Yandex 搜索栏进入：顶部地址栏兼作 Yandex 搜索框（显示关键词，回车即在 yandex.com 搜索）。 */
     private boolean yandexMode;
     private String lastQuery = "";
+    private long lastTouchAt;
+    private boolean debug;
+    /** 仅 debuggable 构建输出，便于 adb logcat -s TVBrowser 诊断站点跳转。 */
+    private void log(String message) { if (debug) android.util.Log.d("TVBrowser", message); }
     // 仅内存，用于返回首页后一键收藏；无痕浏览不更新此值。
     static volatile String lastUrl="", lastTitle="";
     private void bookmarkCurrent() {
@@ -42,9 +46,16 @@ public class BrowserActivity extends Activity {
                 && uri.getHost() != null && uri.getUserInfo() == null;
     }
 
-    /** Yandex 网页搜索网址（yandex.com，设备需能访问）。 */
-    public static String yandexSearchUrl(String query) {
-        return "https://yandex.com/search/?text=" + Uri.encode(query == null ? "" : query.trim());
+    /** Yandex 网页搜索网址（yandex.com，设备需能访问）；page 为 0 基页码（Yandex 的 p 参数）。 */
+    public static String yandexSearchUrl(String query) { return yandexSearchUrl(query, 0); }
+    public static String yandexSearchUrl(String query, int page) {
+        return "https://yandex.com/search/?text=" + Uri.encode(query == null ? "" : query.trim()) + (page > 0 ? "&p=" + page : "");
+    }
+
+    /** 当前 Yandex 结果页的页码（p 参数，0 基）。 */
+    private static int yandexPage(String url) {
+        try { String p = Uri.parse(url == null ? "" : url).getQueryParameter("p"); return p == null ? 0 : Math.max(0, Integer.parseInt(p)); }
+        catch (Exception e) { return 0; }
     }
 
     /** 当前页是 Yandex 搜索结果页时返回其中的关键词（供地址栏显示为搜索框内容），否则返回 null。 */
@@ -52,11 +63,31 @@ public class BrowserActivity extends Activity {
         if (url == null) return null;
         try {
             Uri uri = Uri.parse(url); String host = uri.getHost();
-            if (host == null || !(host.equals("yandex.com") || host.endsWith(".yandex.com")) || !"/search".equals(uri.getPath())) return null;
+            String path = uri.getPath(); path = path == null ? "" : path.replaceAll("/+$", "");
+            boolean search = path.equals("/search") || path.startsWith("/search/");
+            if (host == null || !(host.equals("yandex.com") || host.endsWith(".yandex.com")) || !search) return null;
             String text = uri.getQueryParameter("text");
             return text == null || text.trim().isEmpty() ? null : text;
         } catch (Exception e) { return null; }
     }
+
+    /** Yandex 翻页：直接构造结果页网址，不依赖页面内的翻页控件。 */
+    private void yandexPageTurn(int delta) {
+        String q = yandexQuery(web.getUrl()); if (q == null) q = lastQuery;
+        if (q == null || q.trim().isEmpty()) { Toast.makeText(this, "先输入要搜索的关键词", Toast.LENGTH_SHORT).show(); return; }
+        int page = yandexPage(web.getUrl()) + delta;
+        if (page < 0) { Toast.makeText(this, "已是第一页", Toast.LENGTH_SHORT).show(); return; }
+        web.loadUrl(yandexSearchUrl(q, page));
+    }
+
+    /** 注入 Yandex 结果页（ES5）：点结果链接/翻页链接时直接按 href 导航，不依赖站点脚本——部分机型的 WebView 上站点脚本会拦截点击却不跳转。 */
+    private static final String YANDEX_TAP_FIX = "(function(){if(window.__tvTap)return;window.__tvTap=1;"
+        + "document.addEventListener('click',function(e){var el=e.target;while(el&&el.tagName!=='A'&&el.tagName!=='a')el=el.parentNode;"
+        + "if(!el||!el.href||!/^https?:\\/\\//i.test(el.href))return;"
+        + "var m=el.href.match(/^https?:\\/\\/([^\\/]+)([^?#]*)/i),host=(m?m[1]:'').toLowerCase(),path=(m?m[2]:'').replace(/\\/+$/,'');"
+        + "var yz=host==='yandex.com'||host.slice(-11)==='.yandex.com';"
+        + "if(yz&&path!=='/search'&&path.indexOf('/search/')!==0&&path.indexOf('/clck/')!==0)return;"
+        + "if(e.stopImmediatePropagation)e.stopImmediatePropagation();location.href=el.href;},true);})()";
 
     private void copyUrl(String url) {
         if (isPrivate()) return;
@@ -78,9 +109,10 @@ public class BrowserActivity extends Activity {
         String url = web.getUrl();
         if (isWebUrl(url)) copyUrl(url); else Toast.makeText(this, "当前页面没有可复制的网址", Toast.LENGTH_SHORT).show();
     }
-    /** 长按页面链接：一键复制该链接网址，或在当前页打开。无痕模式不提供复制。 */
+    /** 长按页面链接：一键复制该链接网址，或在当前页打开。无痕模式不提供复制。
+     *  网址放在标题栏：部分 ROM（MIUI 系）的 AlertDialog 同时设置 message 与列表项时列表不显示。 */
     private void linkMenu(final String url) {
-        new AlertDialog.Builder(this).setTitle("复制网址").setMessage(url)
+        new AlertDialog.Builder(this).setTitle(url)
             .setItems(new String[]{"复制网址", "打开"}, (d, which) -> { if (which == 0) copyUrl(url); if (which == 1) web.loadUrl(url); }).show();
     }
 
@@ -90,6 +122,8 @@ public class BrowserActivity extends Activity {
         getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
         if (isPrivate()) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
         WebView.setWebContentsDebuggingEnabled((getApplicationInfo().flags & 2) != 0);
+        debug = (getApplicationInfo().flags & 2) != 0;
+        log("onCreate url=" + getIntent().getStringExtra("url") + " yandex=" + getIntent().getBooleanExtra("yandex", false) + " private=" + isPrivate());
         full = new FrameLayout(this);
         layout = new LinearLayout(this); layout.setOrientation(LinearLayout.VERTICAL);
         LinearLayout toolbar = new LinearLayout(this); toolbar.setPadding(dp(4), dp(4), dp(4), dp(4));
@@ -125,6 +159,9 @@ public class BrowserActivity extends Activity {
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true); settings.setDomStorageEnabled(true);
         String initialUrl = getIntent().getStringExtra("url");
+        // 按 Chrome 移动版 UA 访问（去掉 WebView 标记 "; wv" 与 "Version/4.0"）：Yandex 等站点对 WebView UA 加强风控，易触发验证码。
+        String defaultUa = settings.getUserAgentString();
+        if (defaultUa != null) settings.setUserAgentString(defaultUa.replace("; wv", "").replace("Version/4.0 ", ""));
         if (isWebUrl(initialUrl) && "pan.quark.cn".equals(Uri.parse(initialUrl).getHost())) {
             settings.setUserAgentString(NetdiskHttp.UA);
             settings.setUseWideViewPort(true); settings.setLoadWithOverviewMode(true);
@@ -133,17 +170,22 @@ public class BrowserActivity extends Activity {
         settings.setAllowFileAccess(false); settings.setAllowContentAccess(false);
         settings.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         settings.setMediaPlaybackRequiresUserGesture(true);
-        settings.setSupportMultipleWindows(true); settings.setJavaScriptCanOpenWindowsAutomatically(false);
+        settings.setSupportMultipleWindows(true);
+        // 无手势的 window.open 也交给 onCreateWindow，由“最近触摸”放行：站点脚本常在异步计数后再开窗口，否则点结果无反应。
+        settings.setJavaScriptCanOpenWindowsAutomatically(true);
+        web.setOnTouchListener((v, ev) -> { if (ev.getActionMasked() == android.view.MotionEvent.ACTION_DOWN) lastTouchAt = android.os.SystemClock.uptimeMillis(); return false; });
         settings.setBuiltInZoomControls(true); settings.setDisplayZoomControls(false);
         if (android.os.Build.VERSION.SDK_INT >= 26) settings.setSafeBrowsingEnabled(true);
         CookieManager.getInstance().setAcceptCookie(true);
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
         web.setWebViewClient(new WebViewClient() {
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
+                log("pageStart " + url);
                 address.setText(shownAddress(url));
             }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String url = request.getUrl().toString();
+                log("override " + url + " main=" + request.isForMainFrame() + " gesture=" + request.hasGesture() + " method=" + request.getMethod());
                 if (isWebUrl(url)) return false;
                 if (request.isForMainFrame() && request.hasGesture()) openOther(url);
                 return true;
@@ -151,6 +193,8 @@ public class BrowserActivity extends Activity {
             @Override public void onPageFinished(WebView view, String url) {
                 address.setText(shownAddress(url)); if (!isPrivate()) CookieManager.getInstance().flush();
                 if(!isPrivate() && isWebUrl(url)){lastUrl=url;lastTitle=view.getTitle();}
+                // Yandex 结果页：点链接直接按 href 导航（不依赖站点脚本），翻页链接同样生效。纯页内点击处理，不暴露原生接口，无痕模式同样注入。
+                if (yandexMode && url != null && url.contains("yandex.com/")) { log("inject tap fix @" + url); view.evaluateJavascript(YANDEX_TAP_FIX, null); }
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request.isForMainFrame()) Toast.makeText(BrowserActivity.this,
@@ -169,10 +213,21 @@ public class BrowserActivity extends Activity {
             }
             @Override public void onHideCustomView() { leaveFullscreen(); }
             @Override public boolean onCreateWindow(WebView view, boolean dialog, boolean gesture, android.os.Message message) {
-                if (!gesture) return false;
+                // 有用户手势，或 2.5 秒内有过触摸（站点异步 window.open）才放行；纯弹窗广告仍拦截。
+                boolean recent = android.os.SystemClock.uptimeMillis() - lastTouchAt < 2500;
+                log("newWindow gesture=" + gesture + " dialog=" + dialog + " recentTouch=" + recent);
+                if (!gesture && !recent) return false;
                 final WebView popup = new WebView(BrowserActivity.this);
+                // 弹出的窗口视图需与主视图一致（启用 JS/DOM 存储），站点常先 window.open('') 再写入 location。
+                popup.getSettings().setJavaScriptEnabled(true); popup.getSettings().setDomStorageEnabled(true);
                 popup.setWebViewClient(new WebViewClient() {
-                    @Override public boolean shouldOverrideUrlLoading(WebView w, String url) {
+                    @Override public boolean shouldOverrideUrlLoading(WebView w, WebResourceRequest request) {
+                        return request.isForMainFrame() && popupNav(request.getUrl().toString());
+                    }
+                    @Override public boolean shouldOverrideUrlLoading(WebView w, String url) { return popupNav(url); }
+                    private boolean popupNav(String url) {
+                        if ("about:blank".equals(url)) return false;
+                        log("popupNav " + url);
                         if (isWebUrl(url)) web.loadUrl(url); else openOther(url);
                         popup.destroy(); return true;
                     }
@@ -186,6 +241,7 @@ public class BrowserActivity extends Activity {
             WebView.HitTestResult hit = web.getHitTestResult();
             if (hit == null) return false;
             int type = hit.getType(); String link = hit.getExtra();
+            log("longPress type=" + type + " extra=" + link);
             if ((type == WebView.HitTestResult.SRC_ANCHOR_TYPE || type == WebView.HitTestResult.UNKNOWN_TYPE) && isWebUrl(link)) { linkMenu(link); return true; }
             return false;
         });
@@ -234,7 +290,12 @@ public class BrowserActivity extends Activity {
     }
     private AlertDialog menu() {
         if (isPrivate()) return new AlertDialog.Builder(this).setTitle("无痕浏览 · 关闭后清理本次资料").setItems(new String[]{"刷新","前进","返回首页"},(d,w)->{ if(w==0)web.reload();if(w==1&&web.canGoForward())web.goForward();if(w==2)finish(); }).show();
-        return new AlertDialog.Builder(this).setItems(new String[]{"刷新", "前进", "复制链接", "系统浏览器打开", "下载列表", "返回首页", "收藏此网页", "网页视频控制", "清理网页缓存"}, (d, which) -> {
+        java.util.ArrayList<String> items = new java.util.ArrayList<>();
+        if (yandexMode) { items.add("下一页"); items.add("上一页"); }
+        for (String s : new String[]{"刷新", "前进", "复制链接", "系统浏览器打开", "下载列表", "返回首页", "收藏此网页", "网页视频控制", "清理网页缓存"}) items.add(s);
+        final int base = yandexMode ? 2 : 0;
+        return new AlertDialog.Builder(this).setItems(items.toArray(new String[0]), (d, which) -> {
+            if (yandexMode) { if (which == 0) yandexPageTurn(1); if (which == 1) yandexPageTurn(-1); which -= base; if (which < 0) return; }
             if (which == 0) web.reload();
             if (which == 1 && web.canGoForward()) web.goForward();
             if (which == 2) copyCurrent();

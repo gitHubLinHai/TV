@@ -382,3 +382,10 @@ v1.0.68 Yandex 搜索栏 + 浏览页一键复制网址（壳 34）
 - 兼容：旧壳（≤33）通过 WGT 热更即可获得 Yandex 搜索栏（回退为普通浏览页打开，⋮ → 复制链接）；长按复制与地址栏搜索框需覆盖安装 v1.0.68 APK——应用内更新会优先提示安装新 APK（新 APK 已打包本次网页资源），也可"改为仅更新网页资源"。
 - 设计说明：yandex.com 对无浏览器指纹的直连请求一律跳 SmartCaptcha（实测 HttpURLConnection / curl 请求 /search/?text= 均被 showcaptchafast 拦截），只有真实 WebView 才能稳定看到结果，因此采用"真实 Yandex 页面 + 一键复制网址"方案，不做抓取式结果列表。
 - 原生壳版本 34；APK/WGT 同版本发布；WGT minShellVersion=33（旧壳可热更网页层）。测试：node tests/test_yandex.cjs。
+
+v1.0.69 Yandex 结果页点链接不跳转 / 无法翻页修复（壳 35）
+- 问题：v1.0.68 在 Yandex 结果页点标题不进入、只有一页无法切下一页。原因三层：① 站点脚本常在异步计数后再 window.open（已无用户手势），旧逻辑 onCreateWindow 遇 gesture=false 直接拦掉，实测点击后 1.5 秒的 window.open 即为 gesture=false；② 部分机型 WebView 上 Yandex 页面脚本拦截点击后不跳转；③ 部分 ROM（MIUI 系）的 AlertDialog 同时设置 message 与列表项时列表不显示，长按菜单只有网址没有按钮。
+- 修复（BrowserActivity，需安装 v1.0.69 APK）：① 无手势 window.open 在 2.5 秒内有触摸即放行（纯弹窗仍拦截），弹出的窗口视图启用脚本与 DOM 存储，支持 window.open('') 再写 location 的写法；② Yandex 模式下向结果页注入一段纯页内点击处理（ES5，不暴露原生接口）：点结果链接或 /search、/clck 翻页链接时直接按 href 导航，不再依赖站点脚本；Yandex 站内其他链接（图片、视频等标签页）保持原样；③ ⋮ 菜单在 Yandex 模式新增“下一页 / 上一页”，直接构造 https://yandex.com/search/?text=关键词&p=N，不依赖页面内翻页控件，第一页再往前提示“已是第一页”；④ 长按菜单改为“标题显示网址 + 复制网址 / 打开”两项，兼容 MIUI 系 ROM；⑤ 浏览页按 Chrome 移动版 UA 访问（去掉 “; wv” 与 “Version/4.0”），Yandex 等站点对 WebView UA 加强风控，易触发验证码；⑥ 地址栏在 Yandex 站内任何页（含 /search/ 与验证码页）都显示关键词，复制按钮始终复制真实网址。
+- 网页层：搜索来源下拉选 Yandex 时同样走原生 openYandexSearch（享受以上修复）；提示文案补充“翻页用右上 ⋮ → 下一页/上一页”。旧壳（≤34）仍回退 openUrl 打开。
+- 验证：本地测试页 7 种跳转方式（target=_blank、同步/异步 window.open、window.open('')+location、异步 location.href、noopener、同页翻页）全部跳转成功；注入脚本测试：假死结果链接、/search 翻页链接均按 href 跳转，Yandex 站内图片链接不受影响；长按菜单显示网址与两项并可“打开”；⋮ → 下一页构造 p=1 网址；UA 已不含 wv。网页回归 17 项全部 PASS。
+- 原生壳版本 35；APK/WGT 同版本发布；WGT minShellVersion=33。测试：node tests/test_yandex.cjs。

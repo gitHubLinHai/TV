@@ -1,14 +1,14 @@
 {
   "appId": "com.seagull.tv",
-  "versionCode": 168,
-  "versionName": "1.0.68",
+  "versionCode": 169,
+  "versionName": "1.0.69",
   "minShellVersion": 33,
-  "wgt": "TV-v1.0.68.wgt",
-  "wgtSize": 89275,
-  "wgtSha256": "527b6d3b22c17ca93536677dff1df781a1289a813cc8f58c244806fd02aa583f",
-  "notes": "新增 Yandex 搜索栏：直连 yandex.com 搜索，一键复制搜索网址、点开即看；新版 APK 浏览页顶部即 Yandex 搜索框，新增“复制”按钮并可长按结果复制网址（壳 34）",
-  "apk": "TV-v1.0.68.apk",
-  "apkCode": 168,
+  "wgt": "TV-v1.0.69.wgt",
+  "wgtSize": 89317,
+  "wgtSha256": "468ca9670372859b0e78654b9016ab7f3e6a8d8e5b0f6f79ddcf574ed3f15505",
+  "notes": "修复 Yandex 结果页点链接不跳转、无法翻页：结果/翻页链接改为直接按网址打开，⋮ 菜单新增“下一页/上一页”；放行站点异步 window.open，弹窗视图启用脚本；长按菜单按钮在部分 ROM 不显示的问题修复；按 Chrome UA 访问减少验证码（壳 35）",
+  "apk": "TV-v1.0.69.apk",
+  "apkCode": 169,
   "apkSize": 3506935,
-  "apkSha256": "dadfb6e358653ae004308ae3230f40c0204a828b0b3799e81f909764f509feb0"
+  "apkSha256": "253018f9db835c8e62914e50a885c57db0a99d89d3250d124e41dbad08524fd8"
 }

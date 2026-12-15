@@ -70,7 +70,7 @@
     catch (e) { toast('搜索地址无效，请检查设置'); return; }
     if (!privacy.enabled) { history = [{ q: q, mode: mode }].concat(history.filter(function (x) { return x && x.q !== q; })).slice(0, 18);
     localStorage.setItem('tv_history', JSON.stringify(history)); } renderHistory();
-    if (mode === 'quark') window.Netdisk.search(q); else open(u.href);
+    if (mode === 'quark') window.Netdisk.search(q); else if (nativeYandex && u.href.indexOf('https://yandex.com/search/?text=') === 0) bridge.openYandexSearch(q); else open(u.href);
   }
   function updateCheck(silent) {
     if (!bridge) { toast('APK 内支持检查更新，当前为网页预览'); return; }
@@ -199,7 +199,7 @@
     copyText(yandexUrl(q));
   });
   $('yandex-history-clear').addEventListener('click', function () { yandexHistory = []; try { localStorage.removeItem('tv_yandex_history'); } catch (e) { } renderYandexHistory(); });
-  $('yandex-hint').textContent = nativeYandex ? '结果在应用内 Yandex 页打开：点标题直接查看，长按结果可一键复制其网址；顶部“复制”复制当前页网址。'
+  $('yandex-hint').textContent = nativeYandex ? '结果在应用内 Yandex 页打开：点标题直接查看，长按结果可一键复制其网址；翻页用右上 ⋮ → 下一页/上一页；顶部“复制”复制当前页网址。'
     : bridge ? '结果在应用内浏览页打开：点标题直接查看，菜单 ⋮ → 复制链接可复制当前网址。更新 APK 后可长按结果直接复制网址。'
     : '结果在当前页打开 yandex.com 搜索；可先一键复制搜索网址。';
   renderYandexHistory();
