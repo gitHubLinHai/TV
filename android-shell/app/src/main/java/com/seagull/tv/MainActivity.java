@@ -47,7 +47,7 @@ public class MainActivity extends Activity {
     private static final String API_RELEASE = "https://api.github.com/repos/gitHubLinHai/TV/contents/release/";
 
     private static final String ORIGIN = "https://app.tv.local/";
-    private static final int SHELL_VERSION = 33;
+    private static final int SHELL_VERSION = 34;
     private final ExecutorService vodPool = Executors.newFixedThreadPool(2);
     private final ExecutorService netdiskPool = Executors.newFixedThreadPool(3);
     private static final AtomicBoolean UPDATING = new AtomicBoolean();
@@ -187,12 +187,18 @@ public class MainActivity extends Activity {
     }
 
     private void openBrowser(String url) {
+        openBrowser(url, false);
+    }
+
+    /** yandexSearch=true：浏览页顶部地址栏兼作 Yandex 搜索框（由首页 Yandex 搜索栏进入）。 */
+    private void openBrowser(String url, boolean yandexSearch) {
         if (!BrowserActivity.isWebUrl(url)) return;
         if (PrivacyState.enabled && Build.VERSION.SDK_INT < 28) {
             android.widget.Toast.makeText(this,"此系统不支持隔离的无痕网页；网盘内搜索和播放仍可无痕使用",android.widget.Toast.LENGTH_LONG).show(); return;
         }
         android.content.Intent intent = new android.content.Intent(this, PrivacyState.enabled ? PrivateBrowserActivity.class : BrowserActivity.class);
         intent.putExtra("url", url);
+        if (yandexSearch) intent.putExtra("yandex", true);
         if (PrivacyState.enabled) {
             String[] values = new String[PrivacyState.HOSTS.length];
             for (int i=0;i<values.length;i++) values[i]=PrivacyState.cookies(PrivacyState.HOSTS[i]);
@@ -414,6 +420,13 @@ public class MainActivity extends Activity {
         }
         @JavascriptInterface public void openUrl(final String url) {
             runOnUiThread(() -> openBrowser(url));
+        }
+        /** 首页 Yandex 搜索栏：在应用内浏览页打开 yandex.com 搜索结果，浏览页地址栏兼作 Yandex 搜索框，可一键复制网址。 */
+        @JavascriptInterface public void openYandexSearch(final String query) {
+            final String q = query == null ? "" : query.trim();
+            if (q.isEmpty() || q.length() > 300) return;
+            final String url = BrowserActivity.yandexSearchUrl(q);
+            runOnUiThread(() -> openBrowser(url, true));
         }
         @JavascriptInterface public void openDownloads() {
             runOnUiThread(() -> {

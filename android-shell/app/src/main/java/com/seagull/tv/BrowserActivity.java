@@ -22,6 +22,9 @@ public class BrowserActivity extends Activity {
     private WebChromeClient.CustomViewCallback videoCallback;
     private EditText address;
     private ProgressBar progress;
+    /** 由 Yandex 搜索栏进入：顶部地址栏兼作 Yandex 搜索框（显示关键词，回车即在 yandex.com 搜索）。 */
+    private boolean yandexMode;
+    private String lastQuery = "";
     // 仅内存，用于返回首页后一键收藏；无痕浏览不更新此值。
     static volatile String lastUrl="", lastTitle="";
     private void bookmarkCurrent() {
@@ -39,6 +42,48 @@ public class BrowserActivity extends Activity {
                 && uri.getHost() != null && uri.getUserInfo() == null;
     }
 
+    /** Yandex 网页搜索网址（yandex.com，设备需能访问）。 */
+    public static String yandexSearchUrl(String query) {
+        return "https://yandex.com/search/?text=" + Uri.encode(query == null ? "" : query.trim());
+    }
+
+    /** 当前页是 Yandex 搜索结果页时返回其中的关键词（供地址栏显示为搜索框内容），否则返回 null。 */
+    private static String yandexQuery(String url) {
+        if (url == null) return null;
+        try {
+            Uri uri = Uri.parse(url); String host = uri.getHost();
+            if (host == null || !(host.equals("yandex.com") || host.endsWith(".yandex.com")) || !"/search".equals(uri.getPath())) return null;
+            String text = uri.getQueryParameter("text");
+            return text == null || text.trim().isEmpty() ? null : text;
+        } catch (Exception e) { return null; }
+    }
+
+    private void copyUrl(String url) {
+        if (isPrivate()) return;
+        ((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(android.content.ClipData.newPlainText("网址", url));
+        Toast.makeText(this, "已复制网址", Toast.LENGTH_SHORT).show();
+    }
+    /** 地址栏显示内容：Yandex 搜索模式下的结果页显示关键词（像搜索框），其余显示网址；复制按钮始终复制真实网址。 */
+    private String shownAddress(String url) {
+        if (yandexMode) {
+            String q = yandexQuery(url);
+            if (q != null) { lastQuery = q; return q; }
+            // Yandex 站内其他页（验证码、图片等）仍显示关键词，地址栏保持“搜索框”语义；真实网址用“复制”获取。
+            String host = url == null ? null : Uri.parse(url).getHost();
+            if (host != null && (host.equals("yandex.com") || host.endsWith(".yandex.com")) && !lastQuery.isEmpty()) return lastQuery;
+        }
+        return url == null ? "" : url;
+    }
+    private void copyCurrent() {
+        String url = web.getUrl();
+        if (isWebUrl(url)) copyUrl(url); else Toast.makeText(this, "当前页面没有可复制的网址", Toast.LENGTH_SHORT).show();
+    }
+    /** 长按页面链接：一键复制该链接网址，或在当前页打开。无痕模式不提供复制。 */
+    private void linkMenu(final String url) {
+        new AlertDialog.Builder(this).setTitle("复制网址").setMessage(url)
+            .setItems(new String[]{"复制网址", "打开"}, (d, which) -> { if (which == 0) copyUrl(url); if (which == 1) web.loadUrl(url); }).show();
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
@@ -52,17 +97,22 @@ public class BrowserActivity extends Activity {
         button(toolbar, "首页", v -> finish());
         address = new EditText(this); address.setSingleLine(true); address.setTextSize(13);
         address.setSaveEnabled(false);
+        yandexMode = getIntent().getBooleanExtra("yandex", false);
+        address.setHint(yandexMode ? "在 Yandex 搜索" : "网址或关键词");
+        if (yandexMode) { String q0 = yandexQuery(getIntent().getStringExtra("url")); lastQuery = q0 == null ? "" : q0; }
         if (isPrivate()) address.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
         if (isPrivate() && android.os.Build.VERSION.SDK_INT >= 26) address.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         address.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
         toolbar.addView(address, new LinearLayout.LayoutParams(0, dp(48), 1));
         address.setOnEditorActionListener((v, action, event) -> {
             String input = address.getText().toString().trim();
-            String url = isWebUrl(input) ? input : "https://quark.sm.cn/s?q=" + Uri.encode(input);
+            String url = isWebUrl(input) ? input : (yandexMode ? yandexSearchUrl(input) : "https://quark.sm.cn/s?q=" + Uri.encode(input));
+            if (yandexMode && !isWebUrl(input)) lastQuery = input;
             web.loadUrl(url);
             ((android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(address.getWindowToken(), 0);
             web.requestFocus(); return true;
         });
+        if(!isPrivate())button(toolbar, "复制", v -> copyCurrent());
         if(!isPrivate())button(toolbar, "☆", v -> bookmarkCurrent());
         button(toolbar, "⋮", v -> menu());
         layout.addView(toolbar);
@@ -90,7 +140,7 @@ public class BrowserActivity extends Activity {
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, true);
         web.setWebViewClient(new WebViewClient() {
             @Override public void onPageStarted(WebView view, String url, android.graphics.Bitmap favicon) {
-                address.setText(url);
+                address.setText(shownAddress(url));
             }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 String url = request.getUrl().toString();
@@ -99,7 +149,7 @@ public class BrowserActivity extends Activity {
                 return true;
             }
             @Override public void onPageFinished(WebView view, String url) {
-                address.setText(url); if (!isPrivate()) CookieManager.getInstance().flush();
+                address.setText(shownAddress(url)); if (!isPrivate()) CookieManager.getInstance().flush();
                 if(!isPrivate() && isWebUrl(url)){lastUrl=url;lastTitle=view.getTitle();}
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
@@ -129,6 +179,15 @@ public class BrowserActivity extends Activity {
                 });
                 ((WebView.WebViewTransport)message.obj).setWebView(popup); message.sendToTarget(); return true;
             }
+        });
+        // 长按链接：弹出“复制网址 / 打开”。返回 false 的长按（空白、文字）保持 WebView 默认行为（如文字选择）。
+        web.setOnLongClickListener(v -> {
+            if (isPrivate()) return false;
+            WebView.HitTestResult hit = web.getHitTestResult();
+            if (hit == null) return false;
+            int type = hit.getType(); String link = hit.getExtra();
+            if ((type == WebView.HitTestResult.SRC_ANCHOR_TYPE || type == WebView.HitTestResult.UNKNOWN_TYPE) && isWebUrl(link)) { linkMenu(link); return true; }
+            return false;
         });
         web.setDownloadListener((url, userAgent, disposition, mime, length) -> {
             if (isPrivate()) { Toast.makeText(this,"无痕模式不创建下载记录；关闭无痕后再下载",Toast.LENGTH_LONG).show(); return; }
@@ -178,7 +237,7 @@ public class BrowserActivity extends Activity {
         return new AlertDialog.Builder(this).setItems(new String[]{"刷新", "前进", "复制链接", "系统浏览器打开", "下载列表", "返回首页", "收藏此网页", "网页视频控制", "清理网页缓存"}, (d, which) -> {
             if (which == 0) web.reload();
             if (which == 1 && web.canGoForward()) web.goForward();
-            if (which == 2) ((android.content.ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(android.content.ClipData.newPlainText("链接", web.getUrl()));
+            if (which == 2) copyCurrent();
             if (which == 3 && isWebUrl(web.getUrl())) {
                 try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(web.getUrl()))); }
                 catch (Exception e) { Toast.makeText(this, "未安装浏览器", Toast.LENGTH_SHORT).show(); }

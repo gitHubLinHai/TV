@@ -139,22 +139,70 @@
     $('privacy-note').hidden = !privacy.enabled;
     $('privacy-note').textContent = bridge ? '无痕已开启：不保存搜索、地址与播放进度。网页关闭后清理本次浏览资料，登录仅本次会话有效。' : '站内无痕已开启：不保存搜索词和播放记录。完整网页无痕浏览请使用新版 APK。';
     renderHistory();
+    $('yandex-copy').hidden = privacy.enabled; renderYandexHistory();
     window.Bookmarks.privacyChanged();
   }
   $('privacy-toggle').addEventListener('click', function () {
     privacy.enabled = !privacy.enabled;
     if (bridge && bridge.setPrivacy) bridge.setPrivacy(privacy.enabled);
     else localStorage.setItem('tv_private', String(privacy.enabled));
-    window.Netdisk.reset(); $('query').value = ''; showPrivacy();
+    window.Netdisk.reset(); $('query').value = ''; $('yandex-query').value = ''; showPrivacy();
     if(window.Dramas)window.Dramas.reset();
     window.Vod.reset();
     toast(privacy.enabled ? '已开启无痕，本次内容不记入历史' : '已关闭无痕，本次内容已清除');
   });
-  window.addEventListener('pagehide', function () { if (privacy.enabled) { window.Netdisk.reset(); $('query').value = ''; } });
+  window.addEventListener('pagehide', function () { if (privacy.enabled) { window.Netdisk.reset(); $('query').value = ''; $('yandex-query').value = ''; } });
   $('search-form').addEventListener('submit', function (e) { e.preventDefault(); search(); });
   $('mode-web').addEventListener('click', function () { setMode('web'); });
   $('mode-quark').addEventListener('click', function () { setMode('quark'); });
   $('source').addEventListener('change', function () { if (!privacy.enabled) localStorage.setItem('tv_source_' + mode, JSON.stringify($('source').value)); });
+
+  // ===== Yandex 搜索栏：直连 yandex.com 搜索；一键复制搜索网址；结果在应用内浏览页打开（长按结果可复制其网址）=====
+  var YANDEX_URL = 'https://yandex.com/search/?text=';
+  var yandexHistory = (function () { var list = read('tv_yandex_history', []); return Array.isArray(list) ? list.filter(function (x) { return x && typeof x.q === 'string' && x.q.trim(); }).slice(0, 8) : []; })();
+  function yandexUrl(q) { return YANDEX_URL + encodeURIComponent(q); }
+  var nativeYandex = !!(bridge && bridge.openYandexSearch);
+  function copyText(text) {
+    function fallback() {
+      var area = document.createElement('textarea'); area.value = text; area.style.position = 'fixed'; area.style.opacity = '0';
+      document.body.appendChild(area); area.select();
+      var ok = false; try { ok = document.execCommand('copy'); } catch (e) { }
+      area.remove(); toast(ok ? '已复制网址' : '复制失败，请长按网址手动复制');
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(function () { toast('已复制网址'); }, fallback); else fallback();
+  }
+  function renderYandexHistory() {
+    var box = $('yandex-history'); box.textContent = '';
+    var show = !privacy.enabled && yandexHistory.length > 0;
+    box.hidden = !show; $('yandex-history-clear').hidden = !show;
+    yandexHistory.forEach(function (item) {
+      var b = document.createElement('button'); b.type = 'button'; b.textContent = item.q; b.title = item.q;
+      b.addEventListener('click', function () { $('yandex-query').value = item.q; yandexSearch(); });
+      box.appendChild(b);
+    });
+  }
+  function rememberYandex(q) {
+    if (privacy.enabled) return;
+    yandexHistory = [{ q: q }].concat(yandexHistory.filter(function (x) { return x.q !== q; })).slice(0, 8);
+    try { localStorage.setItem('tv_yandex_history', JSON.stringify(yandexHistory)); } catch (e) { }
+    renderYandexHistory();
+  }
+  function yandexSearch() {
+    var q = $('yandex-query').value.trim(); if (!q) { $('yandex-query').focus(); return; }
+    rememberYandex(q);
+    reportEvent('yandex', '搜索 ' + q.slice(0, 60));
+    if (nativeYandex) bridge.openYandexSearch(q); else open(yandexUrl(q));
+  }
+  $('yandex-form').addEventListener('submit', function (e) { e.preventDefault(); yandexSearch(); });
+  $('yandex-copy').addEventListener('click', function () {
+    var q = $('yandex-query').value.trim(); if (!q) { $('yandex-query').focus(); toast('先输入要搜索的关键词'); return; }
+    copyText(yandexUrl(q));
+  });
+  $('yandex-history-clear').addEventListener('click', function () { yandexHistory = []; try { localStorage.removeItem('tv_yandex_history'); } catch (e) { } renderYandexHistory(); });
+  $('yandex-hint').textContent = nativeYandex ? '结果在应用内 Yandex 页打开：点标题直接查看，长按结果可一键复制其网址；顶部“复制”复制当前页网址。'
+    : bridge ? '结果在应用内浏览页打开：点标题直接查看，菜单 ⋮ → 复制链接可复制当前网址。更新 APK 后可长按结果直接复制网址。'
+    : '结果在当前页打开 yandex.com 搜索；可先一键复制搜索网址。';
+  renderYandexHistory();
   $('quark-open').addEventListener('click', function () { open('https://pan.quark.cn/'); });
   $('trends-open').addEventListener('click', function () { open('https://top.baidu.com/board?tab=teleplay'); });
   $('downloads-open').addEventListener('click', function () { if (privacy.enabled) toast('关闭无痕后可查看下载'); else if (bridge) bridge.openDownloads(); else toast('请在 APK 中查看下载'); });
@@ -164,7 +212,7 @@
   // 底部页签：搜索页常驻；“电影电视 / 音乐”以整页形式打开（page-dialog）；短剧在影视页的分类芯片里。
   $('nav-home').addEventListener('click', function () {
     var any = false;
-    ['vod-dialog', 'drama-dialog', 'music-dialog', 'deal-dialog'].forEach(function (id) { if ($(id).open) { $(id).close(); any = true; } });
+    ['vod-dialog', 'drama-dialog', 'music-dialog', 'duanju-dialog', 'deal-dialog'].forEach(function (id) { if ($(id).open) { $(id).close(); any = true; } });
     if (any) return;
     window.scrollTo({ top: 0, behavior: 'smooth' });
   });
@@ -255,6 +303,8 @@
         $('play-history-dialog').close();
         if (entry.kind === 'vod' && entry.vod) {
           if (window.Vod) { $('vod-open').click(); setTimeout(function () { window.Vod.openDetailFromHistory(entry); }, 400); }
+        } else if (entry.kind === 'duanju' && entry.duanju) {
+          if (window.Duanju) window.Duanju.replay(entry.duanju.id, entry.duanju.ep);
         } else if (entry.kind === 'netdisk' && entry.share) {
           var ev = document.getElementById('quark-open');
           if (ev) { ev.click(); setTimeout(function () { if (window.Netdisk && window.Netdisk.replayShare) window.Netdisk.replayShare(entry.share); }, 500); }
@@ -285,7 +335,7 @@
     if (!ok && window.__lastLogText) $('log-result').textContent += '" + bs + "n——日志全文——" + bs + "n' + window.__lastLogText.slice(0, 6000);
   });
   $('settings-exit').addEventListener('click', function () { if (bridge) bridge.exitApp(); else $('settings').close(); });
-  window.TVHome = { back: function () { if ($('drama-player-dialog').open) $('drama-player-dialog').close(); else if ($('drama-dialog').open) $('drama-dialog').close(); else if ($('deal-dialog') && $('deal-dialog').open) $('deal-dialog').close(); else if ($('vod-dialog').open) window.Vod.back(); else if ($('music-dialog') && $('music-dialog').open) window.Music.back(); else if ($('bookmarks-dialog').open) $('bookmarks-dialog').close(); else if ($('settings').open) $('settings').close(); else if (window.Netdisk && window.Netdisk.back()) return; else if (bridge && confirm('退出搜看？')) bridge.exitApp(); } };
+  window.TVHome = { back: function () { if ($('duanju-dialog').open) { if (!window.Duanju.back()) $('duanju-dialog').close(); } else if ($('drama-player-dialog').open) $('drama-player-dialog').close(); else if ($('drama-dialog').open) $('drama-dialog').close(); else if ($('deal-dialog') && $('deal-dialog').open) $('deal-dialog').close(); else if ($('vod-dialog').open) window.Vod.back(); else if ($('music-dialog') && $('music-dialog').open) window.Music.back(); else if ($('bookmarks-dialog').open) $('bookmarks-dialog').close(); else if ($('settings').open) $('settings').close(); else if (window.Netdisk && window.Netdisk.back()) return; else if (bridge && confirm('退出搜看？')) bridge.exitApp(); } };
   setMode(new URLSearchParams(window.location.search).get('tab') === 'quark' ? 'quark' : 'web'); showPrivacy();
   if (bridge) {
     try { $('version').textContent = 'v' + JSON.parse(bridge.versionInfo()).name; } catch (e) { $('version').textContent = '版本未知'; }
@@ -367,12 +417,13 @@
 (function(){
   'use strict';
   var $=function(id){return document.getElementById(id);};
-  var TABS=['nav-home','vod-open','music-open'];
+  var TABS=['nav-home','vod-open','duanju-open','music-open'];
   function setTab(id){TABS.forEach(function(x){$(x).classList.toggle('active',x===id);});}
   function refresh(){
     var tab='nav-home';
     if($('deal-dialog').open&&$('vod-dialog').open)tab='vod-open';
     else if($('deal-dialog').open&&!$('vod-dialog').open&&!$('music-dialog').open)tab='deal-open';
+    else if($('duanju-dialog').open)tab='duanju-open';
     else if($('music-dialog').open)tab='music-open';
     else if($('vod-dialog').open)tab='vod-open';
     setTab(tab);
@@ -381,17 +432,19 @@
     if(except!=='vod'&&$('vod-dialog').open)$('vod-dialog').close();
     if(except!=='music'&&$('music-dialog').open)$('music-dialog').close();
     if(except!=='drama'&&$('drama-dialog').open)$('drama-dialog').close();
+    if(except!=='duanju'&&$('duanju-dialog').open)$('duanju-dialog').close();
     if(except!=='deal'&&$('deal-dialog').open)$('deal-dialog').close();
   }
   $('vod-open').addEventListener('click',function(){closeOthers('vod');setTimeout(refresh,0);});
   $('deal-open').addEventListener('click',function(){closeOthers('deal');});
   $('music-open').addEventListener('click',function(){closeOthers('music');setTimeout(refresh,0);});
-  ['vod-dialog','music-dialog','drama-dialog','deal-dialog'].forEach(function(id){$(id).addEventListener('close',function(){setTimeout(refresh,0);});});
+  ['vod-dialog','music-dialog','drama-dialog','duanju-dialog','deal-dialog'].forEach(function(id){$(id).addEventListener('close',function(){setTimeout(refresh,0);});});
   window.TVTabs={refresh:refresh};
   // 原生 pageReady 后触发：进入应用即后台预热电影电视/短剧/音乐首屏，不等用户点页签。
   window.__preloadTabs=function(){
     setTimeout(function(){
       try{window.Vod&&window.Vod.preload&&window.Vod.preload();}catch(e){}
+      try{window.Duanju&&window.Duanju.preload&&window.Duanju.preload();}catch(e){}
       try{window.Music&&window.Music.preload&&window.Music.preload();}catch(e){}
       try{window.Deals&&window.Deals.preload&&window.Deals.preload();}catch(e){}
     },600);

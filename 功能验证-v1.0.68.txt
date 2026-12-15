@@ -1,0 +1,47 @@
+搜看 v1.0.68（168）— Yandex 搜索栏 + 浏览页一键复制网址（壳 34）
+日期：2026-12-15
+工程：E:\myUnity\TV
+
+需求：加一个搜索栏，直接在 yandex.com 里搜索；结果能一键复制网址，或点进去看；然后热更出去。
+
+本次交付
+1. 首页新增独立"Yandex 搜索"栏（网页层，WGT 可热更）：
+   - 输入关键词 → "用 Yandex 搜索"：打开 https://yandex.com/search/?text=关键词（yandex.com 网页搜索，设备需能访问）。
+   - "复制网址"：一键把当前关键词的 Yandex 搜索网址写入剪贴板（navigator.clipboard，旧内核回退 execCommand），toast 提示"已复制网址"。
+   - 最近 8 条 Yandex 搜索词芯片（localStorage tv_yandex_history）：点击回搜、可一键清空；无痕模式隐藏复制按钮与历史、不记录（仍可搜索）。
+   - 原有"网页搜索"下拉里的 Yandex 源保留不变。
+2. 新 APK（原生壳 34）：
+   - 从 Yandex 栏进入时，浏览页（BrowserActivity）顶部地址栏即 Yandex 搜索框：显示当前关键词（不显示长网址），回车重新在 Yandex 搜索；Yandex 站内其他页（验证码页等）仍显示关键词。
+   - 工具栏新增"复制"按钮：一键复制当前页真实网址（结果页 → 复制的是搜索网址；点进某条结果后 → 复制的是该结果网址），toast"已复制网址"。⋮ 菜单"复制链接"同样提示。
+   - 长按页面任意链接 → 弹出"复制网址 / 打开"：结果页长按标题即可复制该条结果的网址，或在当前页打开。
+   - 无痕浏览页（PrivateBrowserActivity）不提供复制按钮与长按复制，与既有"无痕不复制访问链接"约束一致。
+3. 兼容：WGT minShellVersion 保持 33 → 旧壳（≤33）热更后立刻获得 Yandex 搜索栏，回退为普通浏览页打开（⋮ → 复制链接）；长按复制与地址栏搜索框需安装 v1.0.68 APK。version.json 同时携带 WGT 与 APK：应用内更新优先提示安装新 APK（已打包本次网页资源，一步到位），也可"改为仅更新网页资源"。
+
+设计说明（为什么不做抓取式结果列表）
+- 实测 yandex.com 对无浏览器指纹的直连请求一律跳 SmartCaptcha：HttpURLConnection UA 与 curl（桌面/移动 UA）请求 /search/?text= 均被 302 到 https://yandex.com/showcaptchafast?...，拿不到结果 HTML。
+- 首页脚本 CSP connect-src 'none'，网页层本身不能跨域抓取；只有真实 WebView 能稳定看到结果。因此采用"真实 Yandex 页面 + 一键复制网址 / 长按复制结果网址"方案。
+
+验证结果
+1. 网页层（Playwright）：node tests/test_yandex.cjs 新增并通过——新壳走 bridge.openYandexSearch(query)（不自行 openUrl）；旧壳（无该方法）回退 openUrl(yandex 网址)；复制按钮复制 https://yandex.com/search/?text=<编码关键词>；历史芯片持久化/回搜/清空；空输入不搜索；历史按文本渲染（无 XSS）；无痕隐藏复制与历史且不写入；网页预览同页跳转 yandex.com 且 text 参数正确；320/390/768/1280 四种视口无横向溢出。
+2. 全量网页回归（preview_server 8138）：test_ui、test_yandex、test_history、test_privacy、test_search_flow、test_search_memory、test_bookmarks、test_sources、test_vod、test_netdisk、test_music、test_deals、test_duanju、test_features109、test_vod_custom、test_vod_4kvm、test_share_validation 全部 PASS（test_netdisk 首轮出现一次 30 秒 waitForFunction 超时，随后在静态服务与 preview_server 下共 3 次复跑均通过，判定为偶发）。
+3. 构建：python tools/build_apk.py → release\TV-v1.0.68.apk（versionCode 168 / 1.0.68，minSdk 23，targetSdk 34，apksigner v2/v3 校验通过，SHA-256 dadfb6e358653ae004308ae3230f40c0204a828b0b3799e81f909764f509feb0）；dex 内含 openYandexSearch / yandexSearchUrl / linkMenu / shownAddress / lastQuery。
+4. 热更包：release\TV-v1.0.68.wgt（89275 字节，SHA-256 527b6d3b22c17ca93536677dff1df781a1289a813cc8f58c244806fd02aa583f）；python tests/test_package.py 20 项 Java 校验用例通过；version.json 含 apk/apkCode/apkSize/apkSha256。
+5. 真机/模拟器（adb emulator-5554，Android 12L，Redmi 22041216C 指纹环境，1624×750 横屏）：
+   - 安装 v1.0.68 → 首页显示 Yandex 搜索栏，提示文案为原生版（已识别 bridge.openYandexSearch），版本号 v1.0.68。
+   - 输入 "unity hotfix" 回车 → 进入 BrowserActivity：工具栏为 ‹ / 首页 / 地址栏(显示 "unity hotfix") / 复制 / ☆ / ⋮。
+   - 该环境首次被 Yandex 要求 SmartCaptcha（页内勾选"I'm not a robot"后进入真实结果页，说明验证码可在应用内完成，Cookie 已 flush）。
+   - 结果页点"复制"→ Toast 窗口出现；把剪贴板粘贴回地址栏验证，内容为 https://yandex.com/search?text=unity%20hotfix。
+   - 长按结果复制网址：该项在执行时该设备被另一应用的自动化切到前台（com.dx.pgslot147 / Clash 反复交替），为避免干扰已停止注入输入；代码路径（SRC_ANCHOR_TYPE/UNKNOWN_TYPE + isWebUrl → AlertDialog 复制网址/打开）已编译进 dex，待在 emulator-5580 或真机补一次长按验证。
+   - 测试结束已卸载，恢复该设备原状（原本未安装 com.seagull.tv）。
+   - 截图：work\device-yandex-search.png（验证码页）、work\device-yandex-results.png（结果页 + 复制按钮）、work\device-copy-toast.png。
+
+安装与使用
+- 手机上：首页"检查更新" → 发现新版 APK 1.0.68 → 下载并安装（或"改为仅更新网页资源"先拿搜索栏）。
+- 手动覆盖安装 release\TV-v1.0.68.apk；与旧版同一签名，可直接覆盖。
+- 使用：首页 Yandex 栏输入 → 回车/"用 Yandex 搜索" → 结果页点标题进入；长按标题复制该结果网址；工具栏"复制"复制当前页网址；首页"复制网址"复制搜索网址。
+
+已知边界
+- yandex.com 需设备网络可访问；风控（验证码）由 Yandex 决定，模拟器/异常 IP 首次更易触发，页内完成一次后同会话一般不再出现。
+- 地址栏只在 Yandex 搜索模式下显示关键词；复制按钮始终复制真实网址。
+- 长按只处理 <a href> 链接（图片链接的 extra 是图片地址，不弹菜单）；无痕模式不提供复制。
+- 发布到 GitHub 仓库 release/ 后，jsDelivr 边缘可能有缓存延迟；应用第 4 源（GitHub Contents API）实时，通常不受影响。
